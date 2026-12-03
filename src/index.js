@@ -21,6 +21,8 @@ function toggleDarkMode() {
   localStorage.setItem("darkMode", newTheme);
 }
 
+const verovioBase = "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/";
+
 document.getElementById("toggleDarkMode").onclick = toggleDarkMode;
 
 // ?q=<楽譜のURL> が付いていれば、音源・描画ライブラリの初期化と並行して、先に取りに行く
@@ -175,7 +177,6 @@ const HEADER_FONT = {
   // テキスト用 Liberation フォントを有効にするか (Verovio オプション fontTextLiberation)
   // 利用可能なバージョンであれば true にできる。既定はライブラリ任せ。
   fontTextLiberation: null, // true / false / null(既定)
-
   // 歌詞の高さ係数 (lyric-height-factor)。フォントサイズではなく行間に近い
   // lyricHeightFactor: null, // 例: 1.0
 
@@ -246,9 +247,7 @@ function applyLayoutOptions(toolkit, transpose) {
   // CSS の max-width:100% を外して縮小表示を防ぐ (layout-horizontal-score)
   const options = {
     scale,
-    pageWidth: horizontal
-      ? 100000
-      : Math.floor(width * 100 / scale),
+    pageWidth: horizontal ? 100000 : Math.floor(width * 100 / scale),
     pageHeight: 60000,
     adjustPageHeight: true,
     adjustPageWidth: false,
@@ -1376,7 +1375,8 @@ function keepVisible(rect, cursorX, forceLeft = false) {
     // 小節が変わったときだけ、新しい小節の左端をビュー左端付近へ
     if (!forceLeft) return;
     const measureLeft = wrap.left + rect.x;
-    const scrollLeft = els.viewport.scrollLeft + measureLeft - area.left - marginX;
+    const scrollLeft = els.viewport.scrollLeft + measureLeft - area.left -
+      marginX;
     els.viewport.scrollTo({ left: Math.max(0, scrollLeft), behavior: "auto" });
     return;
   }
@@ -1721,7 +1721,6 @@ function bindMidyEvents() {
 }
 
 // 結果 { ok, reason } を返す。quiet でなければ、読めなかったときに通知で知らせる
-
 
 async function loadScore(source, title, quiet = false) {
   let toolkit = null; // 今回の楽譜を読み込む Verovio。入れ替えるまでは、表示中の楽譜に触れない
@@ -2196,7 +2195,9 @@ async function init() {
   bindUi();
   loadingProgress.style.width = "15%";
 
-  const verovioModule = await createVerovioModule();
+  const verovioModule = await createVerovioModule({
+    locateFile: (path) => verovioBase + path,
+  });
   state.module = verovioModule;
   state.toolkit = new VerovioToolkit(verovioModule);
   console.log("Verovio version:", state.toolkit.getVersion());
