@@ -2188,6 +2188,7 @@ async function init() {
   audioContext = new AudioContext();
   if (audioContext.state === "running") await audioContext.suspend();
   midy = new Midy(audioContext);
+  midy.cacheMode = "chunk";
   setupPlayer();
   bindMidyEvents();
   bindUi();
