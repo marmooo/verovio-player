@@ -1,4 +1,4 @@
-import { Midy } from "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.6/dist/midy.wasm.js";
+import { Midy } from "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.7/dist/midy.wasm.js";
 import {
   strFromU8,
   unzipSync,
