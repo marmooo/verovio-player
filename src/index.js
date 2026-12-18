@@ -2,7 +2,7 @@ import { Midy } from "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.7/dist/midy.w
 import {
   strFromU8,
   unzipSync,
-} from "https://cdn.jsdelivr.net/npm/fflate@0.8.3/+esm";
+} from "https://cdn.jsdelivr.net/npm/fflate@0.8.4/+esm";
 import createVerovioModule from "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/verovio-module.mjs";
 import { VerovioToolkit } from "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/verovio.mjs";
 import {
