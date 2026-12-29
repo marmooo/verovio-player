@@ -11,6 +11,29 @@ import {
   Offcanvas,
 } from "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/+esm";
 import { MIDIPlayer } from "https://cdn.jsdelivr.net/npm/@marmooo/midi-player@0.1.0/+esm";
+import {
+  collectPlayedNotes,
+  readNoteInfo,
+  readNotePitches,
+} from "./played-notes.js";
+
+// ---- 外部のアプリ (verovio-trainer など) から使うための公開 ----
+// このファイルは、ページの本体として読むほか、別のアプリから import して使える。
+// import するだけで画面の組み立て (初期化) まで行うので、使う側のページには、このアプリと同じ DOM (id) を置く。
+// 使い方は、末尾の `player` (今の状態)、`listPlayedNotes` (再生順の音符)、`locateNoteHeads` (音符の符頭の位置)、
+// playerEvents (状態の変化) を参照。
+
+/**
+ * 状態の変化を知らせる。type と、いつ起きるか:
+ * - "midyready": Midy と MIDIPlayer (player.midy / player.midiPlayer) ができた
+ * - "midiloaded": 再生用の MIDI を (読み込み・移調で) 作り直した。音符の一覧を作り直すとき
+ * - "tracks": 表示する楽器 (パート) の選択が変わった
+ * - "rendered": 楽譜の描画が終わった (符頭の位置が確定した)
+ */
+export const playerEvents = new EventTarget();
+function emit(type) {
+  playerEvents.dispatchEvent(new Event(type));
+}
 
 function toggleDarkMode() {
   const html = document.documentElement;
@@ -197,6 +220,7 @@ const state = {
   mei: "", // full score as MEI + instrument names. The very same string as toolkitMei unless names had to be added
   meiDoc: null, // `mei` parsed once (shared instead of parsing it again and again)
   fullNotePitches: new Map(), // note pitches of `toolkit` (not transposed)
+  noteInfo: new Map(), // note id -> { staff, grace, tiedEnd, hollow } of `toolkit` (see played-notes.js)
   displayMei: "", // MEI for `display`
   displayDirty: true, // `secondary` needs to load displayMei again
   parts: [], // [{ name, staves: ["1", ...] }]
@@ -312,6 +336,7 @@ function renderScore() {
   state.measureRects.clear();
   buildFrames();
   drawNoteNames();
+  emit("rendered");
 }
 
 // ---- 楽器名 ----
@@ -608,54 +633,16 @@ function createNoteNameLabels(specs, obstacles) {
   return fragment;
 }
 
-// MEIの音高: pname (c d e f g a b)・oct・臨時記号。MusicXMLの <alter> は、楽譜に書かれた臨時記号なら <accid> (子要素または属性)、
-// 調号や小節内の臨時記号による変化なら accid.ges に入る
-const MEI_ACCIDENTAL_ALTER = { s: 1, f: -1, n: 0, ss: 2, x: 2, ff: -2 };
-
-function meiAccidentalAlter(note) {
-  const child = note.querySelector(":scope > accid");
-  const value =
-    (child
-      ? child.getAttribute("accid") ?? child.getAttribute("accid.ges")
-      : null) ?? note.getAttribute("accid") ?? note.getAttribute("accid.ges");
-  return MEI_ACCIDENTAL_ALTER[value] ?? 0;
-}
-
-function readNotePitches(doc) {
-  const pitches = new Map();
-  const notes = doc.querySelectorAll("note");
-  for (let i = 0; i < notes.length; i++) {
-    const id = notes[i].getAttribute("xml:id");
-    const step = "cdefgab".indexOf(notes[i].getAttribute("pname"));
-    if (!id || step < 0) continue; // 打楽器など、音名のない音符
-    pitches.set(id, {
-      step,
-      alter: meiAccidentalAlter(notes[i]),
-      octave: parseInt(notes[i].getAttribute("oct"), 10),
-    });
-  }
-  return pitches;
-}
-
-// 音名は Verovio が描いた SVG の上に重ねるオーバーレイ (#noteNames) に描く。位置は描画済みの符頭から測る
-function drawNoteNames() {
-  els.noteNames.textContent = "";
-  if (!els.showNoteNames.checked) return;
-  if (state.notePitchesStale) {
-    // 音名は表示中の楽譜 (移調後) の音高から。音符の id は元の楽譜と同じ
-    state.notePitches = state.display === state.toolkit
-      ? state.fullNotePitches
-      : readNotePitches(parseXml(state.display.getMEI()));
-    state.notePitchesStale = false;
-  }
-  const system = NOTE_NAME_SYSTEMS[els.noteNameSystem.value];
-  const origin = els.wrap.getBoundingClientRect();
-
-  const specs = [];
+/**
+ * 描画済みの符頭の位置。位置は #scoreWrap の左上が基準 (音名や、取れた音符の印を重ねる用)。
+ * 音符の id は、played-notes.js の音符の id と同じ。
+ * @param {DOMRect} [origin] 基準の位置 (既定は #scoreWrap)
+ * @returns {{ id: string, head: { left: number, top: number, width: number, height: number }, stem: "up" | "down" | "none", isChord: boolean }[]}
+ */
+export function locateNoteHeads(origin = els.wrap.getBoundingClientRect()) {
+  const located = [];
   const notes = els.score.querySelectorAll("g.note");
   for (let i = 0; i < notes.length; i++) {
-    const pitch = state.notePitches.get(notes[i].id);
-    if (!pitch) continue;
     const rect = (notes[i].querySelector(".notehead") ?? notes[i])
       .getBoundingClientRect();
     const head = {
@@ -678,11 +665,35 @@ function drawNoteNames() {
           head.top + head.height / 2
       ? "up"
       : "down";
+    located.push({ id: notes[i].id, head, stem: stemDirection, isChord });
+  }
+  return located;
+}
+
+// 音名は Verovio が描いた SVG の上に重ねるオーバーレイ (#noteNames) に描く。位置は描画済みの符頭から測る
+function drawNoteNames() {
+  els.noteNames.textContent = "";
+  if (!els.showNoteNames.checked) return;
+  if (state.notePitchesStale) {
+    // 音名は表示中の楽譜 (移調後) の音高から。音符の id は元の楽譜と同じ
+    state.notePitches = state.display === state.toolkit
+      ? state.fullNotePitches
+      : readNotePitches(parseXml(state.display.getMEI()));
+    state.notePitchesStale = false;
+  }
+  const system = NOTE_NAME_SYSTEMS[els.noteNameSystem.value];
+  const origin = els.wrap.getBoundingClientRect();
+
+  const specs = [];
+  const located = locateNoteHeads(origin);
+  for (let i = 0; i < located.length; i++) {
+    const pitch = state.notePitches.get(located[i].id);
+    if (!pitch) continue;
     specs.push({
       text: system.format(pitch),
-      head,
-      stem: stemDirection,
-      isChord,
+      head: located[i].head,
+      stem: located[i].stem,
+      isChord: located[i].isChord,
     });
   }
   els.noteNames.appendChild(
@@ -787,6 +798,7 @@ async function changeTransposition(semitones) {
   renderScore();
   showPosition(state.positionMs, state.visible);
   await swapMidi(transposeMidiBytes(state.midiBytes, semitones));
+  emit("midiloaded");
 }
 
 // ---- メトロノーム ----
@@ -1238,6 +1250,7 @@ function applyPartSelection() {
   state.hiddenParts = hidden;
   updatePartLabel();
   rebuildDisplay();
+  emit("tracks");
 }
 
 // Draw again after the instruments or the lyrics setting changed (Midy and the timemap are not touched)
@@ -1760,6 +1773,7 @@ async function loadScore(source, title, quiet = false) {
     const meiDoc = parseXml(meiText);
     metronomeBeats = buildMetronomeBeats(meiDoc, timemap);
     state.fullNotePitches = readNotePitches(meiDoc);
+    state.noteInfo = readNoteInfo(meiDoc);
     state.notePitches = state.fullNotePitches;
     const namesAdded = injectPartNames(
       meiDoc,
@@ -1791,6 +1805,7 @@ async function loadScore(source, title, quiet = false) {
     await midiPlayer.loadMIDI(
       transposeMidiBytes(state.midiBytes, state.transpose),
     );
+    emit("midiloaded");
     loadingTitle.textContent = msg("loadingSound");
     loadingDetail.textContent = msg("loadingSoundDetail");
     loadingProgress.style.width = "90%";
@@ -1979,7 +1994,12 @@ async function loadSample() {
 function changeLang() {
   const langObj = document.getElementById("lang");
   const lang = langObj.options[langObj.selectedIndex].value;
-  location.href = `/verovio-player/${lang}/`;
+  // このアプリの置き場所 (/verovio-player/ や、import して使うアプリの場所) を保ったまま、言語だけ変える
+  const base = location.pathname.replace(
+    /(?:(?:en|ja)\/)?(?:index\.html)?$/,
+    "",
+  );
+  location.href = `${base}${lang}/`;
 }
 
 function bindUi() {
@@ -2191,6 +2211,7 @@ async function init() {
   midy.cacheMode = "chunk";
   setupPlayer();
   bindMidyEvents();
+  emit("midyready");
   bindUi();
   loadingProgress.style.width = "15%";
 
@@ -2201,5 +2222,65 @@ async function init() {
 
   await loadInitialScore(); // ?q= で渡された楽譜、無ければサンプル
 }
+
+/**
+ * 再生順 (リピートは展開済み) の音符の一覧。採点など、音符を「いつ・どの高さで」で扱うアプリ用。
+ * 表示しているパートだけが対象。時刻 sec は、楽譜どおりのテンポ (1.0) の秒で、Midy の currentTime() と同じ単位。
+ * 移調の分は pitch に含まれる。詳しくは played-notes.js。
+ * 楽譜を読み込む前は空を返す。
+ * @returns {import("./played-notes.js").PlayedNote[]}
+ */
+export function listPlayedNotes() {
+  const visibleStaves = new Set();
+  for (let i = 0; i < state.parts.length; i++) {
+    if (state.hiddenParts.has(i)) continue;
+    for (let j = 0; j < state.parts[i].staves.length; j++) {
+      visibleStaves.add(state.parts[i].staves[j]);
+    }
+  }
+  return collectPlayedNotes({
+    timemap: state.timemap,
+    pitches: state.fullNotePitches,
+    info: state.noteInfo,
+    transpose: state.transpose,
+    visibleStaves: visibleStaves.size > 0 ? visibleStaves : null,
+  });
+}
+
+/**
+ * 符頭が白抜き (二分音符・全音符など) か。緑の印を、輪だけにするために使う。
+ * @param {string} id 音符の id
+ */
+export function isHollowNote(id) {
+  const info = state.noteInfo.get(id);
+  return info !== undefined && info.hollow;
+}
+
+/**
+ * いまの状態 (getter なので、読むたびに最新)。まだできていないものは null。
+ */
+export const player = {
+  get midy() {
+    return midy;
+  },
+  get midiPlayer() {
+    return midiPlayer;
+  },
+  get audioContext() {
+    return audioContext;
+  },
+  /** 楽譜の入れ物 (#scoreWrap)。符頭の位置 (locateNoteHeads) は、この要素が基準 */
+  get container() {
+    return els.wrap;
+  },
+  /** 楽譜を載せたスクロール領域 (#viewport) */
+  get viewport() {
+    return els.viewport;
+  },
+  get transposeSemitones() {
+    return state.transpose;
+  },
+  msg,
+};
 
 init();
