@@ -3,8 +3,8 @@ import {
   strFromU8,
   unzipSync,
 } from "https://cdn.jsdelivr.net/npm/fflate@0.8.4/+esm";
-import createVerovioModule from "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/verovio-module.mjs";
-import { VerovioToolkit } from "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/verovio.mjs";
+import createVerovioModule from "https://cdn.jsdelivr.net/npm/verovio@6.5.0/dist/verovio-module.mjs";
+import { VerovioToolkit } from "https://cdn.jsdelivr.net/npm/verovio@6.5.0/dist/verovio.mjs";
 import {
   Alert,
   Modal,
